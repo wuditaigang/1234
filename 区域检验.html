@@ -1,0 +1,669 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>区域智慧检验互联平台 - 区域中心医院</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+
+    <style>
+        /* 核心动画 */
+        @keyframes fadeIn { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: scale(1); } }
+        .animate-fade-in { animation: fadeIn 0.3s ease-out forwards; }
+        
+        /* 滚动条样式优化：鼠标可用 */
+        .custom-scrollbar::-webkit-scrollbar { width: 6px; height: 6px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: #0f172a; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: #22d3ee; }
+
+        /* 玻璃拟态背景 */
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.6);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        
+        /* 确保鼠标手型 */
+        .cursor-pointer { cursor: pointer !important; }
+    </style>
+</head>
+<body class="bg-slate-950 text-slate-200 font-sans overflow-hidden h-screen flex selection:bg-cyan-500/30">
+
+    <video id="input-video" class="hidden" style="transform: scaleX(-1);" playsinline></video>
+
+    <div id="gesture-cursor" class="fixed pointer-events-none z-[9999] hidden flex-col items-center justify-center mix-blend-screen" style="transform: translate(-50%, -50%);">
+        <div id="cursor-circle" class="w-6 h-6 rounded-full border-2 border-cyan-400 flex items-center justify-center transition-all duration-100 shadow-[0_0_15px_#22d3ee]">
+            <div id="cursor-dot" class="w-1.5 h-1.5 rounded-full bg-cyan-400"></div>
+        </div>
+        <div id="cursor-text" class="mt-8 px-2 py-0.5 bg-black/80 border border-slate-700 rounded text-[9px] font-mono text-cyan-400 tracking-widest backdrop-blur-md whitespace-nowrap">
+            AI SCANNING
+        </div>
+    </div>
+
+    <div class="w-64 bg-[#0B1121] border-r border-slate-800 flex flex-col z-20 shadow-2xl">
+        <div class="h-20 flex flex-col justify-center px-6 bg-[#080C17] border-b border-slate-800">
+            <div class="flex items-center text-cyan-400 font-bold text-lg tracking-wider">
+                <i data-lucide="activity" class="w-5 h-5 mr-2"></i> 区域智检云
+            </div>
+            <div class="text-[10px] text-slate-500 mt-1 flex items-center">
+                <span class="w-1.5 h-1.5 bg-green-500 rounded-full mr-1.5 animate-pulse"></span>
+                区域中心节点 · 实时互联
+            </div>
+        </div>
+        <nav class="flex-1 py-6 space-y-2">
+            <div onclick="switchView('list')" id="nav-list" class="px-5 py-3 flex items-center cursor-pointer border-l-4 border-cyan-500 bg-slate-800/50 text-cyan-400 transition-all hover:bg-slate-800">
+                <i data-lucide="layout-grid" class="w-4 h-4 mr-3"></i> 区域样本池
+            </div>
+            <div onclick="switchView('detail')" id="nav-detail" class="px-5 py-3 flex items-center cursor-pointer text-slate-400 hover:bg-slate-800/50 hover:text-slate-200 border-l-4 border-transparent transition-all">
+                <i data-lucide="microscope" class="w-4 h-4 mr-3"></i> 检验执行
+            </div>
+        </nav>
+        
+        <div class="p-4 border-t border-slate-800 bg-[#080C17]">
+            <div class="flex items-center gap-3">
+                <div class="w-8 h-8 rounded-full bg-cyan-900/50 flex items-center justify-center text-cyan-400 text-xs font-bold">A</div>
+                <div>
+                    <div class="text-xs text-slate-300 font-bold">操作员：检验技师</div>
+                    <div class="text-[10px] text-slate-500">检验科 · 区域中心医院</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="flex-1 flex flex-col relative bg-[radial-gradient(ellipse_at_top_right,_var(--tw-gradient-stops))] from-slate-900 via-[#050910] to-black">
+        <div class="absolute inset-0 z-0 opacity-20 pointer-events-none" 
+             style="background-image: linear-gradient(#1e293b 1px, transparent 1px), linear-gradient(90deg, #1e293b 1px, transparent 1px); background-size: 50px 50px;">
+        </div>
+
+        <header class="h-16 border-b border-slate-800 bg-slate-900/40 backdrop-blur flex items-center justify-between px-8 z-10">
+            <div class="flex items-center text-slate-400 text-sm font-mono">
+                <i data-lucide="clock" class="w-4 h-4 mr-2"></i> 
+                <span id="sys-time">00:00:00</span>
+                <span class="mx-4 text-slate-700">|</span>
+                <span class="text-green-500 flex items-center"><i data-lucide="map-pin" class="w-3 h-3 mr-1"></i> 区域中心医院检验科</span>
+            </div>
+            <div class="flex gap-4">
+                <button class="px-3 py-1.5 bg-cyan-500/10 text-cyan-400 text-xs border border-cyan-500/30 rounded flex items-center hover:bg-cyan-500/20 transition-colors">
+                    <i data-lucide="brain-circuit" class="w-3 h-3 mr-1.5"></i> 智检AI助手
+                </button>
+            </div>
+        </header>
+
+        <main id="view-list" class="flex-1 p-8 overflow-auto z-10 animate-fade-in block custom-scrollbar">
+            <div class="flex justify-between items-end mb-8">
+                <div>
+                    <h1 class="text-3xl font-bold text-white mb-2 tracking-tight">区域医联体样本队列</h1>
+                    <p class="text-slate-500 text-sm">今日汇集 中心医院、A医院、B医院等 8 家机构数据</p>
+                </div>
+                <div class="relative w-96 group">
+                    <i data-lucide="search" class="absolute left-3 top-3.5 w-5 h-5 text-slate-500 group-focus-within:text-cyan-400 transition-colors"></i>
+                    <input type="text" id="search-input" oninput="handleSearch()" placeholder="输入姓名 / ID 检索..." 
+                           class="w-full bg-slate-900/80 border border-slate-700 rounded-xl py-3 pl-10 pr-4 text-slate-200 focus:outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500 transition-all shadow-xl">
+                </div>
+            </div>
+
+            <div class="glass-panel rounded-2xl overflow-hidden shadow-2xl">
+                <div class="grid grid-cols-12 bg-slate-900/50 px-6 py-4 text-xs font-bold text-slate-500 uppercase tracking-wider border-b border-slate-800">
+                    <div class="col-span-1">优先级</div>
+                    <div class="col-span-3">来源机构</div>
+                    <div class="col-span-2">患者信息</div>
+                    <div class="col-span-2">科室</div>
+                    <div class="col-span-2">样本类型</div>
+                    <div class="col-span-2 text-right">状态</div>
+                </div>
+                <div id="patient-list-container" class="divide-y divide-slate-800/50">
+                    </div>
+            </div>
+        </main>
+
+        <main id="view-detail" class="flex-1 flex overflow-hidden z-10 hidden h-full">
+            <div class="w-96 border-r border-slate-800 bg-[#0B1121]/90 p-8 flex flex-col h-full z-20">
+                <button onclick="switchView('list')" class="text-xs text-slate-500 hover:text-white flex items-center mb-8 transition-colors">
+                    <i data-lucide="arrow-left" class="w-4 h-4 mr-1"></i> 返回列表
+                </button>
+                
+                <div class="bg-gradient-to-br from-slate-800 to-slate-900 p-6 rounded-2xl border border-slate-700 mb-6 shadow-lg relative overflow-hidden group">
+                    <div class="absolute -right-4 -top-4 w-24 h-24 bg-cyan-500/10 rounded-full blur-2xl group-hover:bg-cyan-500/20 transition-all"></div>
+                    <h2 class="text-3xl font-bold text-white mb-2" id="detail-name">--</h2>
+                    <div class="flex items-center gap-3 text-xs text-slate-400 mb-6">
+                        <span class="bg-slate-700/50 px-2 py-1 rounded border border-slate-600" id="detail-gender">--</span>
+                        <span class="bg-slate-700/50 px-2 py-1 rounded border border-slate-600" id="detail-age">--</span>
+                        <span class="text-cyan-400 font-mono" id="detail-id">ID: --</span>
+                    </div>
+                    
+                    <div class="space-y-4">
+                        <div class="flex items-start">
+                            <div class="w-8 h-8 rounded-lg bg-slate-700/50 flex items-center justify-center mr-3 text-slate-400">
+                                <i data-lucide="map-pin" class="w-4 h-4"></i>
+                            </div>
+                            <div>
+                                <div class="text-[10px] text-slate-500 uppercase">当前就诊</div>
+                                <div class="text-sm text-slate-200" id="detail-hospital">--</div>
+                                <div class="text-xs text-slate-400" id="detail-dept">--</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="flex-1">
+                    <h3 class="text-xs font-bold text-slate-500 uppercase tracking-wider mb-3">AI 辅助诊断</h3>
+                    <div class="bg-red-500/10 border border-red-500/30 p-4 rounded-xl text-red-200 text-sm leading-relaxed shadow-sm">
+                        <div class="flex items-center mb-2 font-bold text-red-400">
+                            <i data-lucide="alert-octagon" class="w-4 h-4 mr-2"></i> 高危预警
+                        </div>
+                        患者近期有<b class="text-white">头孢类抗生素</b>使用史，结合白细胞升高及腹泻症状，建议重点排查<b class="text-white">艰难梭菌</b>。
+                    </div>
+                </div>
+
+                <div class="mt-auto pt-6 border-t border-slate-800">
+                    <button id="btn-gesture" onclick="startGesture()" class="w-full py-4 rounded-xl font-bold text-sm flex items-center justify-center transition-all bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white shadow-lg shadow-cyan-900/30 group relative overflow-hidden">
+                        <div class="absolute inset-0 bg-white/20 translate-y-full group-hover:translate-y-0 transition-transform duration-300"></div>
+                        <i data-lucide="hand" class="w-5 h-5 mr-2"></i> 启动全息手势 (可选)
+                    </button>
+                    <div id="gesture-status" class="text-[10px] text-center mt-3 text-slate-600 font-mono">
+                        点击卡片即可查看详情 · 或开启摄像头手势控制
+                    </div>
+                </div>
+            </div>
+
+            <div class="flex-1 relative bg-[#050910] p-12 flex flex-col justify-center overflow-hidden">
+                <div class="absolute top-0 right-0 p-10 opacity-50">
+                    <i data-lucide="network" class="w-64 h-64 text-slate-800"></i>
+                </div>
+                
+                <div class="relative z-10 mb-8 text-right">
+                    <h2 class="text-2xl font-bold text-white flex items-center justify-end">
+                        <i data-lucide="share-2" class="w-6 h-6 mr-3 text-cyan-400"></i> 区域诊疗全景图
+                    </h2>
+                    <div class="text-slate-500 text-sm mt-1 font-mono">Regional Medical Timeline</div>
+                </div>
+
+                <div id="timeline-container" class="relative flex justify-center items-center gap-8 h-96 w-full overflow-x-auto pb-10 custom-scrollbar scroll-smooth">
+                    <div class="absolute h-0.5 bg-gradient-to-r from-slate-800 via-slate-700 to-slate-800 w-full top-1/2 -z-10"></div>
+                    </div>
+
+                <div id="gesture-hint" class="absolute bottom-8 left-0 right-0 text-center opacity-0 transition-opacity duration-500">
+                    <span class="bg-slate-900/80 border border-cyan-500/30 px-6 py-2 rounded-full text-xs text-cyan-400 font-mono shadow-[0_0_20px_rgba(34,211,238,0.2)]">
+                        [ 手势模式已激活：移动光标悬停 · 捏合确认 ]
+                    </span>
+                </div>
+            </div>
+        </main>
+
+        <div id="report-modal" class="fixed inset-0 z-[100] flex items-center justify-center bg-black/90 backdrop-blur-md hidden opacity-0 transition-opacity duration-300">
+            <div class="w-[90%] max-w-5xl h-[85%] bg-[#0B1121] border border-cyan-500/30 rounded-2xl shadow-[0_0_100px_rgba(34,211,238,0.1)] flex flex-col relative overflow-hidden transform scale-95 transition-transform duration-300" id="modal-panel">
+                
+                <div class="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-transparent via-cyan-500 to-transparent opacity-50"></div>
+
+                <div class="h-20 bg-[#080C17] border-b border-slate-800 flex justify-between items-center px-10 flex-shrink-0">
+                    <div class="flex items-center text-cyan-400 font-bold text-xl tracking-wider">
+                        <i data-lucide="file-check" class="w-6 h-6 mr-3"></i> 电子病历档案
+                    </div>
+                    <button id="modal-close-btn" onclick="closeReport()" class="group relative px-4 py-2 rounded-lg border border-slate-700 hover:border-red-500/50 hover:bg-red-500/10 transition-all cursor-pointer z-50">
+                        <div class="flex items-center text-slate-400 group-hover:text-red-400">
+                            <span class="text-xs mr-2 font-mono">CLOSE</span>
+                            <i data-lucide="x" class="w-6 h-6"></i>
+                        </div>
+                        <div class="close-progress absolute bottom-0 left-0 h-1 bg-red-500 w-0 transition-all duration-100"></div>
+                    </button>
+                </div>
+
+                <div class="flex-1 p-10 overflow-y-auto custom-scrollbar" id="report-content">
+                    </div>
+                
+                <div class="h-16 border-t border-slate-800 bg-[#080C17] flex items-center justify-between px-10 text-xs text-slate-500 flex-shrink-0">
+                    <div>数据来源：区域医疗互联互通平台</div>
+                    <div class="flex items-center text-green-500">
+                        <i data-lucide="shield-check" class="w-4 h-4 mr-2"></i> 区块链验真通过
+                    </div>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        // --- 1. 数据配置 (通用代称) ---
+        const patients = [
+            { 
+                id: "320102195805128888", shortId: "888888", name: "李某", age: 65, gender: "女", 
+                hospital: "区域中心医院", dept: "呼吸内科", bed: "05床",
+                status: "检测中", priority: "High", sampleType: "粪便 (黏液脓血)", 
+                diagnosis: "抗生素相关性腹泻疑诊",
+                records: [
+                    {
+                        id: "REC-A01", hospital: "区域A医院", dept: "肺病科", date: "2023-10-10", type: "住院病历",
+                        diagnosis: "重症肺炎",
+                        details: { summary: "患者因高热、咳嗽入院。CT示双肺纹理增粗，少许渗出。", medication: "头孢哌酮钠舒巴坦钠 (静滴7天)", lab: "WBC: 12.5×10^9/L (↑)" }
+                    },
+                    {
+                        id: "REC-A02", hospital: "区域A医院", dept: "检验科", date: "2023-10-18", type: "出院复查",
+                        diagnosis: "炎症指标监控",
+                        details: { summary: "抗生素疗程结束复查血常规。", medication: "暂停用药观察", lab: "WBC: 15.2×10^9/L (↑), NEUT%: 88% (↑)" }
+                    },
+                    {
+                        id: "REC-B01", hospital: "区域B医院", dept: "全科门诊", date: "2023-10-22", type: "门诊病历",
+                        diagnosis: "电解质紊乱",
+                        details: { summary: "患者诉乏力，食欲不振，轻微腹泻。", medication: "口服氯化钾缓释片", lab: "K+: 3.1mmol/L (↓)" }
+                    },
+                    {
+                        id: "REC-C01", hospital: "区域中心医院", dept: "检验科", date: "2023-10-24", type: "本次急查",
+                        diagnosis: "CDI 确诊",
+                        details: { summary: "艰难梭菌综合检测 (GDH+EIA+PCR)。", medication: "建议立即停用头孢，改用万古霉素。", lab: "GDH:阳性, 毒素:阴性, PCR:阳性" }
+                    }
+                ]
+            },
+            { id: "5114021980...", shortId: "230981", name: "张某", age: 42, gender: "男", hospital: "区域C医院", dept: "消化内科", status: "已出报", priority: "Normal", sampleType: "血液", diagnosis: "慢性胃炎" },
+            { id: "5114021952...", shortId: "230982", name: "王某", age: 71, gender: "女", hospital: "区域D医院", dept: "心内科", status: "待接收", priority: "Normal", sampleType: "尿液", diagnosis: "高血压" },
+            { id: "5114021990...", shortId: "230986", name: "孙某", age: 33, gender: "男", hospital: "区域E医院", dept: "生殖科", status: "审核中", priority: "Normal", sampleType: "精液", diagnosis: "孕前检查" },
+            { id: "5114021966...", shortId: "230991", name: "刘某", age: 8, gender: "男", hospital: "妇幼保健院", dept: "儿科", status: "检测中", priority: "High", sampleType: "咽拭子", diagnosis: "支原体肺炎疑诊" },
+            { id: "5114021975...", shortId: "230992", name: "陈某", age: 48, gender: "男", hospital: "区域B医院", dept: "骨科", status: "待审核", priority: "Normal", sampleType: "静脉血", diagnosis: "术前四项" },
+            { id: "5114021988...", shortId: "230993", name: "赵某", age: 35, gender: "女", hospital: "区域A医院", dept: "妇产科", status: "已完成", priority: "Normal", sampleType: "分泌物", diagnosis: "常规体检" },
+            { id: "5114021955...", shortId: "230994", name: "周某", age: 68, gender: "男", hospital: "区域中心医院", dept: "老年病科", status: "待接收", priority: "Normal", sampleType: "尿液", diagnosis: "糖尿病肾病复查" }
+        ];
+
+        let selectedPatient = null;
+        let isGestureActive = false;
+        let hoverProgress = 0;
+        let hoveredEl = null;
+        let isModalOpen = false;
+
+        // 初始化图标
+        function initIcons() {
+            if (typeof lucide !== 'undefined') {
+                lucide.createIcons();
+            } else {
+                setTimeout(initIcons, 100);
+            }
+        }
+        window.addEventListener('load', initIcons);
+        
+        setInterval(() => {
+            document.getElementById('sys-time').innerText = new Date().toLocaleTimeString('zh-CN', {hour12:false});
+        }, 1000);
+
+        // --- 2. 界面逻辑 ---
+        function renderList(list) {
+            const container = document.getElementById('patient-list-container');
+            container.innerHTML = '';
+            if(list.length === 0) {
+                container.innerHTML = '<div class="p-10 text-center text-slate-600">无匹配数据</div>'; return;
+            }
+            list.forEach(p => {
+                const el = document.createElement('div');
+                el.className = `grid grid-cols-12 px-6 py-4 items-center border-b border-slate-800/50 hover:bg-slate-800/50 cursor-pointer transition-all group`;
+                if(p.priority === 'High') el.classList.add('bg-red-900/5');
+                el.onclick = () => selectPatient(p);
+                
+                const badgeClass = p.priority === 'High' 
+                    ? 'bg-red-500 text-white shadow-red-500/50' 
+                    : 'bg-slate-700 text-slate-300';
+
+                el.innerHTML = `
+                    <div class="col-span-1"><span class="px-2 py-0.5 rounded text-[10px] font-bold shadow-lg ${badgeClass}">${p.priority === 'High' ? '高危' : '普通'}</span></div>
+                    <div class="col-span-3 text-sm text-slate-400 group-hover:text-white transition-colors">${p.hospital}</div>
+                    <div class="col-span-2">
+                        <div class="font-bold text-slate-200 text-sm">${p.name}</div>
+                        <div class="text-[10px] text-slate-600 font-mono">${p.shortId}</div>
+                    </div>
+                    <div class="col-span-2 text-xs text-slate-500">${p.dept}</div>
+                    <div class="col-span-2 text-xs text-slate-500">${p.sampleType}</div>
+                    <div class="col-span-2 text-right text-xs font-mono text-cyan-500">${p.status}</div>
+                `;
+                container.appendChild(el);
+            });
+            initIcons();
+        }
+
+        function handleSearch() {
+            const term = document.getElementById('search-input').value;
+            renderList(patients.filter(p => p.name.includes(term) || p.shortId.includes(term)));
+        }
+
+        function switchView(view) {
+            document.getElementById('view-list').classList.add('hidden');
+            document.getElementById('view-detail').classList.add('hidden');
+            document.getElementById(`view-${view}`).classList.remove('hidden');
+            
+            const navs = ['list', 'detail'];
+            navs.forEach(n => {
+                const el = document.getElementById(`nav-${n}`);
+                if(n === view) {
+                    el.classList.add('border-cyan-500', 'bg-slate-800/50', 'text-cyan-400');
+                    el.classList.remove('border-transparent', 'text-slate-400');
+                } else {
+                    el.classList.remove('border-cyan-500', 'bg-slate-800/50', 'text-cyan-400');
+                    el.classList.add('border-transparent', 'text-slate-400');
+                }
+            });
+
+            // 切换回列表时不强制关闭手势，但隐藏提示
+            if(view === 'list') {
+                document.getElementById('gesture-hint').style.opacity = '0';
+            }
+        }
+
+        function selectPatient(p) {
+            selectedPatient = p;
+            document.getElementById('detail-name').innerText = p.name;
+            document.getElementById('detail-gender').innerText = p.gender;
+            document.getElementById('detail-age').innerText = p.age + '岁';
+            document.getElementById('detail-id').innerText = p.shortId;
+            document.getElementById('detail-hospital').innerText = p.hospital;
+            document.getElementById('detail-dept').innerText = p.dept;
+            
+            renderTimeline(p);
+            switchView('detail');
+        }
+
+        function renderTimeline(p) {
+            const container = document.getElementById('timeline-container');
+            container.innerHTML = '<div class="absolute h-0.5 bg-gradient-to-r from-slate-800 via-slate-700 to-slate-800 w-full top-1/2 -z-10"></div>';
+            
+            if(p.records) {
+                p.records.forEach(rec => {
+                    const card = document.createElement('div');
+                    // 修复点：直接添加 onclick 事件，使其响应鼠标点击
+                    card.onclick = () => openReport(rec.id);
+                    card.className = 'record-card relative w-64 h-80 flex-shrink-0 rounded-xl border border-slate-700 bg-slate-900/80 transition-all duration-300 hover:scale-105 hover:border-cyan-500/50 group cursor-pointer z-10';
+                    card.dataset.id = rec.id;
+                    card.innerHTML = `
+                        <div class="progress-bar absolute top-0 left-0 h-1 bg-cyan-400 shadow-[0_0_10px_#22d3ee] w-0 transition-all duration-100 z-20"></div>
+                        <div class="p-6 h-full flex flex-col pointer-events-none"> <div class="text-[10px] font-mono text-slate-400 mb-2 py-1 px-2 bg-slate-800 rounded w-fit">${rec.date}</div>
+                            <div class="text-lg font-bold text-white mb-1 group-hover:text-cyan-400 transition-colors">${rec.hospital}</div>
+                            <div class="text-xs text-slate-500 mb-4">${rec.dept}</div>
+                            
+                            <div class="mt-auto pt-4 border-t border-slate-800">
+                                <div class="text-[10px] text-slate-500 uppercase tracking-wider mb-1">Diagnosis</div>
+                                <div class="text-sm text-cyan-100 font-medium">${rec.diagnosis}</div>
+                            </div>
+                        </div>
+                    `;
+                    container.appendChild(card);
+                });
+            }
+        }
+
+        // --- 3. 手势控制 (现在是可选的增强功能) ---
+        let cursorX = window.innerWidth / 2;
+        let cursorY = window.innerHeight / 2;
+        let targetX = cursorX;
+        let targetY = cursorY;
+
+        async function startGesture() {
+            if(isGestureActive) return;
+            const status = document.getElementById('gesture-status');
+            const btn = document.getElementById('btn-gesture');
+            
+            status.innerText = "正在初始化 AI 模型...";
+            btn.classList.add('opacity-50', 'cursor-not-allowed');
+
+            const video = document.getElementById('input-video');
+            const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+            
+            hands.setOptions({
+                maxNumHands: 1,
+                modelComplexity: 1,
+                minDetectionConfidence: 0.5,
+                minTrackingConfidence: 0.5
+            });
+
+            hands.onResults(onResults);
+
+            const camera = new Camera(video, {
+                onFrame: async () => { await hands.send({image: video}); },
+                width: 640, height: 480
+            });
+
+            try {
+                await camera.start();
+                isGestureActive = true;
+                document.getElementById('gesture-cursor').classList.remove('hidden');
+                document.getElementById('gesture-hint').style.opacity = '1';
+                status.innerText = "System Online | 摄像头已连接";
+                status.className = "text-[10px] text-center mt-3 text-green-500 font-mono";
+                btn.innerHTML = `<i data-lucide="scan-face" class="w-5 h-5 mr-2 animate-pulse"></i> 手势控制运行中`;
+                
+                requestAnimationFrame(smoothCursor);
+                if (typeof lucide !== 'undefined') lucide.createIcons();
+                
+            } catch (e) {
+                console.error(e);
+                status.innerText = "启动失败: 请使用 https 或 localhost";
+                status.className = "text-[10px] text-center mt-3 text-red-500 font-mono";
+                btn.classList.remove('opacity-50', 'cursor-not-allowed');
+            }
+        }
+
+        function onResults(results) {
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const landmarks = results.multiHandLandmarks[0];
+                const indexTip = landmarks[8];
+                const thumbTip = landmarks[4];
+
+                targetX = (1 - indexTip.x) * window.innerWidth;
+                targetY = indexTip.y * window.innerHeight;
+
+                const dist = Math.sqrt(Math.pow(indexTip.x - thumbTip.x, 2) + Math.pow(indexTip.y - thumbTip.y, 2));
+                const isPinching = dist < 0.08;
+                
+                window.isPinching = isPinching;
+                window.pinchDist = dist;
+            }
+        }
+
+        function smoothCursor() {
+            cursorX += (targetX - cursorX) * 0.2;
+            cursorY += (targetY - cursorY) * 0.2;
+
+            const cursor = document.getElementById('gesture-cursor');
+            cursor.style.left = cursorX + 'px';
+            cursor.style.top = cursorY + 'px';
+
+            updateCursorVisuals();
+            checkInteractions();
+            
+            if(isGestureActive) requestAnimationFrame(smoothCursor);
+        }
+
+        function updateCursorVisuals() {
+            const circle = document.getElementById('cursor-circle');
+            const text = document.getElementById('cursor-text');
+            
+            if (window.isPinching) {
+                circle.className = "w-6 h-6 rounded-full border-2 border-red-500 bg-red-500 flex items-center justify-center shadow-[0_0_20px_#ef4444] scale-90";
+                text.innerText = "CLICK";
+                text.className = "mt-8 px-2 py-0.5 bg-red-500/80 text-white rounded text-[9px] font-mono tracking-widest backdrop-blur-md";
+            } else {
+                circle.className = "w-8 h-8 rounded-full border-2 border-cyan-400 bg-cyan-400/10 flex items-center justify-center shadow-[0_0_15px_#22d3ee]";
+                text.innerText = "SCANNING";
+                text.className = "mt-8 px-2 py-0.5 bg-black/80 border border-slate-700 text-cyan-400 rounded text-[9px] font-mono tracking-widest backdrop-blur-md";
+            }
+        }
+
+        // --- 4. 碰撞检测 (手势专用) ---
+        function checkInteractions() {
+            // 如果没有开启手势，直接返回，避免浪费性能
+            if (!isGestureActive) return;
+
+            if (isModalOpen) {
+                // 手势关闭逻辑
+                const closeBtn = document.getElementById('modal-close-btn');
+                const rect = closeBtn.getBoundingClientRect();
+                
+                if (cursorX >= rect.left && cursorX <= rect.right && cursorY >= rect.top && cursorY <= rect.bottom) {
+                    closeBtn.classList.add('border-red-500', 'bg-red-500/10');
+                    const bar = closeBtn.querySelector('.close-progress');
+                    
+                    if (window.isPinching) {
+                        bar.style.width = '100%';
+                        closeReport();
+                        hoverProgress = 0;
+                    } else {
+                        hoverProgress += 4;
+                        bar.style.width = hoverProgress + '%';
+                        if (hoverProgress >= 100) {
+                            closeReport();
+                            hoverProgress = 0;
+                        }
+                    }
+                } else {
+                    closeBtn.classList.remove('border-red-500', 'bg-red-500/10');
+                    closeBtn.querySelector('.close-progress').style.width = '0%';
+                    if (!hoveredEl) hoverProgress = 0;
+                }
+                return;
+            }
+
+            // 手势打开逻辑
+            const cards = document.querySelectorAll('.record-card');
+            let hit = null;
+
+            cards.forEach(card => {
+                const rect = card.getBoundingClientRect();
+                if (cursorX >= rect.left && cursorX <= rect.right && cursorY >= rect.top && cursorY <= rect.bottom) {
+                    hit = card;
+                }
+            });
+
+            // 清理视觉状态 (仅手势相关的边框高亮，不影响鼠标hover)
+            cards.forEach(c => {
+                if (c !== hit) {
+                    // c.classList.remove('scale-105'); // 移除缩放控制，交给CSS Hover处理
+                    c.classList.remove('border-cyan-400', 'shadow-[0_0_30px_rgba(34,211,238,0.3)]');
+                    c.querySelector('.progress-bar').style.width = '0%';
+                }
+            });
+
+            if (hit) {
+                // 手势选中高亮
+                hit.classList.add('border-cyan-400', 'shadow-[0_0_30px_rgba(34,211,238,0.3)]');
+                const bar = hit.querySelector('.progress-bar');
+                
+                if (hoveredEl !== hit) {
+                    hoveredEl = hit;
+                    hoverProgress = 0;
+                }
+
+                if (window.isPinching) {
+                    hoverProgress = 100;
+                } else {
+                    hoverProgress += 2;
+                }
+                
+                bar.style.width = hoverProgress + '%';
+
+                if (hoverProgress >= 100) {
+                    openReport(hit.dataset.id);
+                    hoverProgress = 0;
+                    hoveredEl = null;
+                }
+            } else {
+                hoveredEl = null;
+                hoverProgress = 0;
+            }
+        }
+
+        function openReport(id) {
+            if(!selectedPatient) return;
+            const rec = selectedPatient.records.find(r => r.id === id);
+            if(!rec) return;
+
+            const modal = document.getElementById('report-modal');
+            const panel = document.getElementById('modal-panel');
+            const content = document.getElementById('report-content');
+            
+            content.innerHTML = `
+                <div class="grid grid-cols-2 gap-12">
+                    <div>
+                        <h1 class="text-4xl font-bold text-white mb-2">${rec.hospital}</h1>
+                        <div class="text-slate-500 mb-8 flex items-center">
+                            <i data-lucide="calendar" class="w-4 h-4 mr-2"></i> ${rec.date}
+                            <span class="mx-2">|</span>
+                            ${rec.dept}
+                        </div>
+                        
+                        <div class="space-y-8">
+                            <div class="bg-slate-800/30 p-6 rounded-xl border-l-4 border-slate-600">
+                                <h4 class="text-xs font-bold text-slate-500 uppercase mb-3 tracking-wider">临床摘要 / Clinical Summary</h4>
+                                <p class="text-slate-200 text-lg leading-relaxed">${rec.details.summary}</p>
+                            </div>
+                            
+                            ${rec.details.medication ? `
+                            <div>
+                                <h4 class="text-xs font-bold text-slate-500 uppercase mb-3">用药记录</h4>
+                                <div class="flex items-center p-4 bg-red-900/10 border border-red-900/30 rounded-lg text-red-200">
+                                    <i data-lucide="pill" class="w-5 h-5 mr-3"></i>
+                                    ${rec.details.medication}
+                                </div>
+                            </div>` : ''}
+                        </div>
+                    </div>
+                    
+                    <div class="bg-slate-900/50 border border-slate-700 rounded-2xl p-8 relative overflow-hidden">
+                        <div class="absolute top-0 right-0 p-4 opacity-5"><i data-lucide="microscope" class="w-48 h-48 text-white"></i></div>
+                        
+                        <h3 class="text-cyan-400 font-bold mb-6 flex items-center text-xl">
+                            <i data-lucide="activity" class="w-5 h-5 mr-2"></i> 关键检验指标
+                        </h3>
+                        
+                        <div class="space-y-5">
+                            ${rec.details.lab.split(',').map(item => {
+                                const isHigh = item.includes('↑') || item.includes('(+)') || item.includes('阳性');
+                                const [k, v] = item.split(/:|：/);
+                                return `
+                                <div class="flex justify-between items-center border-b border-slate-800 pb-3">
+                                    <span class="text-slate-400 font-mono">${k}</span>
+                                    <span class="text-lg font-bold ${isHigh ? 'text-yellow-400' : 'text-emerald-400'}">${v || item}</span>
+                                </div>`;
+                            }).join('')}
+                        </div>
+
+                        <div class="mt-10 p-4 bg-cyan-900/20 rounded-lg border border-cyan-500/20">
+                            <div class="flex items-start text-sm text-cyan-200">
+                                <i data-lucide="sparkles" class="w-5 h-5 mr-3 mt-0.5 shrink-0"></i>
+                                <div>
+                                    <div class="font-bold mb-1">智检 AI 分析</div>
+                                    <div class="opacity-80">该历史数据与当前症状存在强关联（抗生素诱发风险）。数据已通过区域医联体区块链核验，真实有效。</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            initIcons();
+            
+            modal.classList.remove('hidden');
+            setTimeout(() => {
+                modal.classList.remove('opacity-0');
+                panel.classList.remove('scale-95');
+                panel.classList.add('scale-100');
+            }, 10);
+            
+            isModalOpen = true;
+        }
+
+        function closeReport() {
+            const modal = document.getElementById('report-modal');
+            const panel = document.getElementById('modal-panel');
+            
+            modal.classList.add('opacity-0');
+            panel.classList.remove('scale-100');
+            panel.classList.add('scale-95');
+            
+            setTimeout(() => {
+                modal.classList.add('hidden');
+                isModalOpen = false;
+                hoverProgress = 0;
+            }, 300);
+        }
+
+        renderList(patients);
+    </script>
+</body>
+</html>
